@@ -145,7 +145,7 @@ jobs:
             "Merging this PR updates ${QA_VALUES}." \
             "ArgoCD (pharma-qa) auto-syncs on merge." > /tmp/pr-body.md
 
-          PR_URL=$(gh pr view --repo "$GITOPS_REPO_NAME" --head "$BRANCH" --json url -q .url 2>/dev/null || true)
+          PR_URL=$(gh pr list --repo "$GITOPS_REPO_NAME" --head "$BRANCH" --base main --state open --json url --jq '.[0].url // empty')
           if [[ -n "$PR_URL" ]]; then
             echo "::notice title=QA PR already open::${PR_URL}"
           else
