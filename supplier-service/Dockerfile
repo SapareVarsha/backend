@@ -1,7 +1,7 @@
 FROM eclipse-temurin:17-jre
 WORKDIR /app
 RUN groupadd -r pharma && useradd -r -g pharma pharma
-COPY target/*.jar app.jar
+COPY --chmod=644 target/*.jar app.jar
 USER pharma
 EXPOSE 8084
-ENTRYPOINT ["java", "-jar", "-Djava.security.egd=file:/dev/./urandom", "app.jar"]
+ENTRYPOINT ["java", "-Djava.security.egd=file:/dev/./urandom", "-jar", "app.jar"]
