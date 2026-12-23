@@ -63,16 +63,46 @@ jobs:
             -e POSTGRES_PASSWORD=testpass \
             -p 5432:5432 \
             postgres:15-alpine
-          until docker exec testdb pg_isready -U testuser 2>/dev/null; do sleep 2; done
+          for attempt in $(seq 1 60); do
+            if docker exec testdb pg_isready -U testuser; then
+              echo "PostgreSQL is ready."
+              break
+            fi
+
+            if [ "$attempt" -eq 60 ]; then
+              echo "::error::PostgreSQL readiness timeout"
+              docker logs testdb
+              exit 1
+            fi
+
+            sleep 2
+          done
           echo "PostgreSQL ready."
 
 
       - name: Maven verify (tests + JaCoCo coverage)
-        run: cd ${{ inputs.service-dir }} && mvn verify --no-transfer-progress
         env:
-          SPRING_DATASOURCE_URL:      ${{ inputs.needs-database && 'jdbc:postgresql://localhost:5432/testdb' || '' }}
-          SPRING_DATASOURCE_USERNAME: ${{ inputs.needs-database && 'testuser' || '' }}
-          SPRING_DATASOURCE_PASSWORD: ${{ inputs.needs-database && 'testpass' || '' }}
+          SERVICE_DIR: ${{ inputs.service-dir }}
+          NEEDS_DATABASE: ${{ inputs.needs-database }}
+        run: |
+          set -euo pipefail
+
+          cd "$SERVICE_DIR"
+
+          if [ "$NEEDS_DATABASE" = "true" ]; then
+            export SPRING_DATASOURCE_URL="jdbc:postgresql://localhost:5432/testdb"
+            export SPRING_DATASOURCE_USERNAME="testuser"
+            export SPRING_DATASOURCE_PASSWORD="testpass"
+          fi
+
+          mvn -B clean verify --no-transfer-progress
+
+          if [ ! -s target/site/jacoco/jacoco.xml ]; then
+            echo "::error::JaCoCo coverage report missing"
+            exit 1
+          fi
+
+          echo "JaCoCo coverage report verified."
 
       - name: Upload JaCoCo coverage report
         if: always()
@@ -107,22 +137,28 @@ jobs:
           restore-keys: owasp-nvd-${{ runner.os }}-
 
       - name: OWASP Dependency Check (CVSS ≥ 7.0 — advisory; non-blocking)
-        if: false
         continue-on-error: true
         run: |
-          cd ${{ inputs.service-dir }}
+          cd "${{ inputs.service-dir }}"
+
+          NVD_ARGS=()
+
+          if [ -n "${NVD_API_KEY:-}" ]; then
+            NVD_ARGS+=("-DnvdApiKey=${NVD_API_KEY}")
+          fi
+
           mvn org.owasp:dependency-check-maven:check \
             -DfailBuildOnCVSS=7 \
             -DenableRetired=true \
-            #    -DnvdApiKey=${{ secrets.NVD_API_KEY }} \
-            #    -DnvdApiDelay=1000 \
-            -DdataDirectory=$HOME/.owasp/dependency-check-data \
+            -DdataDirectory="$HOME/.owasp/dependency-check-data" \
             -Dformat=HTML \
+            "${NVD_ARGS[@]}" \
             --no-transfer-progress
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
 
       - name: Upload Dependency Check report
-        if: false
-     #   if: always()
+        if: always()
         uses: actions/upload-artifact@v6
         with:
           name: depcheck-${{ inputs.service-name }}

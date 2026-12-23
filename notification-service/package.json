@@ -6,13 +6,13 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "nodemon src/index.js",
-    "test": "jest --coverage --forceExit"
+    "test": "jest --coverage"
   },
   "dependencies": {
     "dotenv": "^16.3.1",
     "express": "^4.18.2",
     "joi": "^17.11.0",
-    "nodemailer": "^8.0.5",
+    "nodemailer": "11.1.0",
     "prom-client": "^15.1.0",
     "winston": "^3.11.0"
   },
@@ -33,6 +33,14 @@
       "lcov",
       "text",
       "clover"
-    ]
+    ],
+    "coverageThreshold": {
+      "global": {
+        "branches": 80,
+        "functions": 80,
+        "lines": 80,
+        "statements": 80
+      }
+    }
   }
 }

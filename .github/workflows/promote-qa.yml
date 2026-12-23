@@ -22,7 +22,6 @@ on:
           - qc-service
 
 permissions:
-  id-token: write
   contents: read
 
 env:
@@ -41,6 +40,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: ${{ env.GITOPS_REPO }}
+          ref: main
           token: ${{ secrets.GITOPS_TOKEN }}
           path: _gitops
 
@@ -65,7 +65,7 @@ jobs:
       - name: Read image tag from DEV
         run: |
           IMAGE_TAG=$(yq e '.image.tag' "$DEV_VALUES")
-          if [[ -z "$IMAGE_TAG" || "$IMAGE_TAG" == "null" ]]; then
+          if [[ ! "$IMAGE_TAG" =~ ^sha-[0-9a-f]{7}$ ]]; then
             echo "::error::Could not read .image.tag from $DEV_VALUES"
             exit 1
           fi
@@ -98,17 +98,36 @@ jobs:
           BRANCH="promote/qa/${SVC}/${IMAGE_TAG}"
 
           cd _gitops
+
+          PR_URL=$(gh pr list \
+            --repo "$GITOPS_REPO_NAME" \
+            --head "$BRANCH" \
+            --base main \
+            --state open \
+            --json url --jq '.[0].url // empty')
+
+          if [[ -n "$PR_URL" ]]; then
+            echo "::notice::Promotion PR already open: $PR_URL"
+            exit 0
+          fi
+
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
+            echo "::error::Promotion branch already exists without an open PR"
+            echo "::error::Review the existing branch before retrying"
+            exit 1
+          fi
+
           git checkout -b "$BRANCH"
           yq e ".image.tag = \"${IMAGE_TAG}\"" -i "${QA_VALUES}"
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add .
+          git add -- "${QA_VALUES}"
           if git diff --staged --quiet; then
             echo "::notice::QA already has image ${IMAGE_TAG} — no PR needed."
             exit 0
           fi
           git commit -m "promote(qa): ${SVC} → ${IMAGE_TAG}"
-          git push --force-with-lease origin "$BRANCH"
+          git push origin "$BRANCH"
 
           printf '%s\n' \
             "## QA Promotion" \

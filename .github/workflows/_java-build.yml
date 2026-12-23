@@ -95,22 +95,47 @@ jobs:
             -p 5432:5432 \
             postgres:15-alpine
           echo "Waiting for PostgreSQL to be ready..."
-          until docker exec testdb pg_isready -U testuser 2>/dev/null; do
+          for attempt in $(seq 1 60); do
+            if docker exec testdb pg_isready -U testuser; then
+              echo "PostgreSQL is ready."
+              break
+            fi
+
+            if [ "$attempt" -eq 60 ]; then
+              echo "::error::PostgreSQL readiness timeout"
+              docker logs testdb
+              exit 1
+            fi
+
             sleep 2
           done
           echo "PostgreSQL is ready."
 
 
       # ── Build & Test ─────────────────────────────────────────────────────────
-      - name: "☕ Maven verify — compile, test, coverage (${{ inputs.service-name }})"
-        run: |
-          echo "::group::Maven Verify Output"
-          cd ${{ inputs.service-dir }} && mvn verify --no-transfer-progress
-          echo "::endgroup::"
+      - name: Maven verify (tests + JaCoCo coverage)
         env:
-          SPRING_DATASOURCE_URL:      ${{ inputs.needs-database && 'jdbc:postgresql://localhost:5432/testdb' || '' }}
-          SPRING_DATASOURCE_USERNAME: ${{ inputs.needs-database && 'testuser' || '' }}
-          SPRING_DATASOURCE_PASSWORD: ${{ inputs.needs-database && 'testpass' || '' }}
+          SERVICE_DIR: ${{ inputs.service-dir }}
+          NEEDS_DATABASE: ${{ inputs.needs-database }}
+        run: |
+          set -euo pipefail
+
+          cd "$SERVICE_DIR"
+
+          if [ "$NEEDS_DATABASE" = "true" ]; then
+            export SPRING_DATASOURCE_URL="jdbc:postgresql://localhost:5432/testdb"
+            export SPRING_DATASOURCE_USERNAME="testuser"
+            export SPRING_DATASOURCE_PASSWORD="testpass"
+          fi
+
+          mvn -B clean verify --no-transfer-progress
+
+          if [ ! -s target/site/jacoco/jacoco.xml ]; then
+            echo "::error::JaCoCo coverage report missing"
+            exit 1
+          fi
+
+          echo "JaCoCo coverage report verified."
 
       - name: "📊 Upload JaCoCo coverage report"
         if: always()
@@ -135,7 +160,6 @@ jobs:
 
 
       - name: Cache OWASP NVD database
-        if: false
         uses: actions/cache@v4
         with:
           path: ~/.owasp/dependency-check-data
@@ -143,21 +167,28 @@ jobs:
           restore-keys: owasp-nvd-${{ runner.os }}-
 
       - name: OWASP Dependency Check (CVSS ≥ 7.0 — advisory; non-blocking)
-        if: false
         continue-on-error: true
         run: |
-          cd ${{ inputs.service-dir }}
+          cd "${{ inputs.service-dir }}"
+
+          NVD_ARGS=()
+
+          if [ -n "${NVD_API_KEY:-}" ]; then
+            NVD_ARGS+=("-DnvdApiKey=${NVD_API_KEY}")
+          fi
+
           mvn org.owasp:dependency-check-maven:check \
             -DfailBuildOnCVSS=7 \
             -DenableRetired=true \
-            -DdataDirectory=$HOME/.owasp/dependency-check-data \
+            -DdataDirectory="$HOME/.owasp/dependency-check-data" \
             -Dformat=HTML \
+            "${NVD_ARGS[@]}" \
             --no-transfer-progress
         env:
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
 
       - name: Upload Dependency Check report
-        if: false
+        if: always()
         uses: actions/upload-artifact@v6
         with:
           name: depcheck-${{ inputs.service-name }}
@@ -191,14 +222,14 @@ jobs:
 
       # ── Trivy — image scan ────────────────────────────────────────────────────
       - name: "🛡️ Trivy — image vulnerability scan (${{ inputs.service-name }})"
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ steps.docker-build.outputs.image }}
           format: sarif
           output: trivy-results.sarif
           severity: HIGH,CRITICAL
-          exit-code: '0'
-          ignore-unfixed: true
+          exit-code: '1'
+          ignore-unfixed: false
 
       # ── Push & Sign ──────────────────────────────────────────────────────────
       - name: "📦 Push image to ECR"

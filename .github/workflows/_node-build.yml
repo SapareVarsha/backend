@@ -117,9 +117,8 @@ jobs:
             -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
 
 
-      - name: npm audit (HIGH/CRITICAL → warn)
+      - name: npm audit (HIGH/CRITICAL → fail)
         run: cd ${{ inputs.service-dir }} && npm audit --audit-level=high
-        continue-on-error: true
 
       # ── AWS credentials via OIDC (no long-lived keys) ─────────────────────────
       - name: Configure AWS credentials (OIDC)
@@ -147,14 +146,14 @@ jobs:
 
       # ── Trivy — image scan (fail on HIGH/CRITICAL CVEs) ───────────────────────
       - name: Trivy — Image vulnerability scan
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ steps.docker-build.outputs.image }}
           format: sarif
           output: trivy-results.sarif
           severity: HIGH,CRITICAL
-          exit-code: '0'
-          ignore-unfixed: true
+          exit-code: '1'
+          ignore-unfixed: false
 
       # ── Push image to ECR ─────────────────────────────────────────────────────
       - name: Push image to ECR
