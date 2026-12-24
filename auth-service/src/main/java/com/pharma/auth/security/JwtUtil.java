@@ -1,12 +1,14 @@
 package com.pharma.auth.security;
 
-import io.jsonwebtoken.*;
-import io.jsonwebtoken.security.Keys;
+import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.*;
 import org.springframework.stereotype.Component;
 
-import java.security.Key;
-import java.util.Date;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+import java.time.Instant;
 
 @Component
 public class JwtUtil {
@@ -17,18 +19,37 @@ public class JwtUtil {
     @Value("${jwt.expiration-ms:86400000}")
     private long jwtExpirationMs;
 
-    private Key getSigningKey() {
-        return Keys.hmacShaKeyFor(jwtSecret.getBytes());
+    private SecretKey getSigningKey() {
+        byte[] key = jwtSecret.getBytes();
+
+        if (key.length < 32) {
+            throw new IllegalArgumentException(
+                    "HS256 requires a secret of at least 32 bytes");
+        }
+
+        return new SecretKeySpec(key, "HmacSHA256");
     }
 
     public String generateToken(String username, String role) {
-        return Jwts.builder()
-                .setSubject(username)
+        Instant now = Instant.now();
+
+        JwtEncoder encoder = new NimbusJwtEncoder(
+                new ImmutableSecret<>(getSigningKey()));
+
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .subject(username)
                 .claim("role", role)
-                .setIssuedAt(new Date())
-                .setExpiration(new Date(System.currentTimeMillis() + jwtExpirationMs))
-                .signWith(getSigningKey(), SignatureAlgorithm.HS256)
-                .compact();
+                .issuedAt(now)
+                .expiresAt(now.plusMillis(jwtExpirationMs))
+                .build();
+
+        JwsHeader header = JwsHeader
+                .with(MacAlgorithm.HS256)
+                .build();
+
+        return encoder.encode(
+                JwtEncoderParameters.from(header, claims))
+                .getTokenValue();
     }
 
     public String getUsernameFromToken(String token) {
@@ -36,7 +57,7 @@ public class JwtUtil {
     }
 
     public String getRoleFromToken(String token) {
-        return getClaims(token).get("role", String.class);
+        return getClaims(token).getClaimAsString("role");
     }
 
     public boolean validateToken(String token) {
@@ -48,12 +69,16 @@ public class JwtUtil {
         }
     }
 
-    private Claims getClaims(String token) {
-        return Jwts.parserBuilder()
-                .setSigningKey(getSigningKey())
-                .build()
-                .parseClaimsJws(token)
-                .getBody();
+    private Jwt getClaims(String token) {
+        NimbusJwtDecoder decoder = NimbusJwtDecoder
+                .withSecretKey(getSigningKey())
+                .macAlgorithm(MacAlgorithm.HS256)
+                .build();
+
+        decoder.setJwtValidator(
+                new JwtTimestampValidator(java.time.Duration.ZERO));
+
+        return decoder.decode(token);
     }
 
     public long getExpirationMs() {

@@ -273,9 +273,34 @@ class AuthBusinessUnitTest {
         ReflectionTestUtils.setField(util, "jwtSecret",
             "test-secret-key-must-be-32-characters-long");
 
-        ReflectionTestUtils.setField(util, "jwtExpirationMs", -60000L);
+        ReflectionTestUtils.setField(util, "jwtExpirationMs", 86400000L);
 
-        String token = util.generateToken("testuser", "VIEWER");
+        javax.crypto.SecretKey key = new javax.crypto.spec.SecretKeySpec(
+            "test-secret-key-must-be-32-characters-long".getBytes(),
+            "HmacSHA256");
+
+        java.time.Instant now = java.time.Instant.now();
+
+        org.springframework.security.oauth2.jwt.JwtClaimsSet claims =
+            org.springframework.security.oauth2.jwt.JwtClaimsSet.builder()
+                .subject("testuser")
+                .claim("role", "VIEWER")
+                .issuedAt(now.minusSeconds(120))
+                .expiresAt(now.minusSeconds(60))
+                .build();
+
+        org.springframework.security.oauth2.jwt.NimbusJwtEncoder encoder =
+            new org.springframework.security.oauth2.jwt.NimbusJwtEncoder(
+                new com.nimbusds.jose.jwk.source.ImmutableSecret<>(key));
+
+        org.springframework.security.oauth2.jwt.JwsHeader header =
+            org.springframework.security.oauth2.jwt.JwsHeader.with(
+                org.springframework.security.oauth2.jose.jws.MacAlgorithm.HS256)
+                .build();
+
+        String token = encoder.encode(
+            org.springframework.security.oauth2.jwt.JwtEncoderParameters
+                .from(header, claims)).getTokenValue();
 
         assertThat(util.validateToken(token)).isFalse();
     }

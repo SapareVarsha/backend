@@ -155,6 +155,15 @@ jobs:
           exit-code: '1'
           ignore-unfixed: false
 
+      - name: Upload Trivy vulnerability report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: trivy-${{ inputs.service-name }}
+          path: trivy-results.sarif
+          retention-days: 7
+          if-no-files-found: warn
+
       # ── Push image to ECR ─────────────────────────────────────────────────────
       - name: Push image to ECR
         id: push
